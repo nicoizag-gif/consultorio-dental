@@ -66,7 +66,29 @@ export default async function handler(req, res) {
 
     let sql = `-- Backup Consultorio Dental\n`
     sql += `-- Generado: ${fechaISO}\n`
-    sql += `-- Restaurar con: psql -d tu_base -f este_archivo.sql\n\n`
+    sql += `-- Restaurar con:\n`
+    sql += `--   1. createdb -U postgres consultorio_backup\n`
+    sql += `--   2. psql -U postgres -d consultorio_backup -f este_archivo.sql\n\n`
+
+    sql += `CREATE EXTENSION IF NOT EXISTS "pgcrypto";\n\n`
+    sql += `DROP TABLE IF EXISTS public.historial_clinico CASCADE;\n`
+    sql += `DROP TABLE IF EXISTS public.paciente_archivos CASCADE;\n`
+    sql += `DROP TABLE IF EXISTS public.plan_tratamiento CASCADE;\n`
+    sql += `DROP TABLE IF EXISTS public.cuenta_corriente CASCADE;\n`
+    sql += `DROP TABLE IF EXISTS public.notas_agenda CASCADE;\n`
+    sql += `DROP TABLE IF EXISTS public.turnos CASCADE;\n`
+    sql += `DROP TABLE IF EXISTS public.pacientes CASCADE;\n`
+    sql += `DROP TABLE IF EXISTS public.configuracion CASCADE;\n\n`
+
+    sql += `CREATE TABLE public.pacientes (id uuid NOT NULL DEFAULT gen_random_uuid(), nombre text NOT NULL, fecha_nacimiento date, telefono text, email text, whatsapp text, obra_social text, nro_afiliado text, domicilio text, localidad text, ocupacion text, antecedentes jsonb DEFAULT '{}'::jsonb, preferencia_notif text DEFAULT 'whatsapp', odontograma jsonb DEFAULT '{}'::jsonb, color_dental text, observaciones text, fecha_alta date DEFAULT now(), proximo_control date, created_at timestamp with time zone DEFAULT now(), dni text, CONSTRAINT pacientes_pkey PRIMARY KEY (id));\n`
+    sql += `CREATE TABLE public.configuracion (id uuid NOT NULL DEFAULT gen_random_uuid(), nombre text, apellido text, matricula text, telefono text, email text, direccion text, localidad text, especialidad text, horario_atencion text, notas text, created_at timestamp with time zone DEFAULT now(), CONSTRAINT configuracion_pkey PRIMARY KEY (id));\n`
+    sql += `CREATE TABLE public.notas_agenda (id uuid NOT NULL DEFAULT gen_random_uuid(), titulo text NOT NULL, fecha date NOT NULL, hora_inicio text NOT NULL, hora_fin text NOT NULL, created_at timestamp with time zone DEFAULT now(), CONSTRAINT notas_agenda_pkey PRIMARY KEY (id));\n`
+    sql += `CREATE TABLE public.turnos (id uuid NOT NULL DEFAULT gen_random_uuid(), paciente_id uuid, fecha date NOT NULL, hora time without time zone NOT NULL, duracion integer DEFAULT 60, motivo text, estado text DEFAULT 'pendiente', observaciones text, recordatorio_enviado boolean DEFAULT false, created_at timestamp with time zone DEFAULT now(), es_sobreturno boolean DEFAULT false, CONSTRAINT turnos_pkey PRIMARY KEY (id), CONSTRAINT turnos_paciente_id_fkey FOREIGN KEY (paciente_id) REFERENCES public.pacientes(id));\n`
+    sql += `CREATE TABLE public.cuenta_corriente (id uuid NOT NULL DEFAULT gen_random_uuid(), paciente_id uuid, fecha date NOT NULL, concepto text NOT NULL, diente text, tipo text NOT NULL, importe numeric NOT NULL, codigo_prestacion text, obs text, created_at timestamp with time zone DEFAULT now(), CONSTRAINT cuenta_corriente_pkey PRIMARY KEY (id), CONSTRAINT cuenta_corriente_paciente_id_fkey FOREIGN KEY (paciente_id) REFERENCES public.pacientes(id));\n`
+    sql += `CREATE TABLE public.plan_tratamiento (id uuid NOT NULL DEFAULT gen_random_uuid(), paciente_id uuid, diente text, prestacion text NOT NULL, estado text DEFAULT 'pendiente', fecha_realizado date, created_at timestamp with time zone DEFAULT now(), CONSTRAINT plan_tratamiento_pkey PRIMARY KEY (id), CONSTRAINT plan_tratamiento_paciente_id_fkey FOREIGN KEY (paciente_id) REFERENCES public.pacientes(id));\n`
+    sql += `CREATE TABLE public.historial_clinico (id uuid NOT NULL DEFAULT gen_random_uuid(), paciente_id uuid, turno_id uuid, fecha date NOT NULL, descripcion text NOT NULL, tratamiento_realizado text, medicacion text, proximo_paso text, created_at timestamp with time zone DEFAULT now(), CONSTRAINT historial_clinico_pkey PRIMARY KEY (id), CONSTRAINT historial_clinico_paciente_id_fkey FOREIGN KEY (paciente_id) REFERENCES public.pacientes(id), CONSTRAINT historial_clinico_turno_id_fkey FOREIGN KEY (turno_id) REFERENCES public.turnos(id));\n`
+    sql += `CREATE TABLE public.paciente_archivos (id uuid NOT NULL DEFAULT gen_random_uuid(), paciente_id uuid, name text NOT NULL, path text NOT NULL, tipo text, created_at timestamp with time zone DEFAULT now(), CONSTRAINT paciente_archivos_pkey PRIMARY KEY (id), CONSTRAINT paciente_archivos_paciente_id_fkey FOREIGN KEY (paciente_id) REFERENCES public.pacientes(id));\n\n`
+
     sql += `BEGIN;\n\n`
 
     for (const tabla of tablas) {
