@@ -22,49 +22,81 @@ export default async function handler(req, res) {
     }
 
     // Todas las tablas a exportar
-const tablas = [
-  'pacientes',
-  'turnos',
-  'notas_agenda',
-  'configuracion',
-  'obras_sociales',
-  'historial_clinico',
-  'cuenta_corriente',
-  'paciente_archivos',
-  'plan_tratamiento'
-]
+    const tablas = [
+      'pacientes',
+      'turnos',
+      'notas_agenda',
+      'configuracion',
+      'historial_clinico',
+      'cuenta_corriente',
+      'paciente_archivos',
+      'plan_tratamiento'
+    ]
 
-    const backup = {
-      generado: new Date().toISOString(),
-      version: '1.0',
-      tablas: {}
-    }
+    const datosTablas = {}
 
     for (const tabla of tablas) {
       try {
         const r = await fetch(`${supabaseUrl}/rest/v1/${tabla}?select=*`, { headers })
         if (r.ok) {
-          backup.tablas[tabla] = await r.json()
-          console.log(`${tabla}: ${backup.tablas[tabla].length} registros`)
+          datosTablas[tabla] = await r.json()
+          console.log(`${tabla}: ${datosTablas[tabla].length} registros`)
         } else {
-          const err = await r.text()
-          console.warn(`Tabla ${tabla} no disponible:`, err)
-          backup.tablas[tabla] = []
+          console.warn(`${tabla}: no disponible`)
+          datosTablas[tabla] = []
         }
       } catch (e) {
         console.warn(`Error en tabla ${tabla}:`, e.message)
-        backup.tablas[tabla] = []
+        datosTablas[tabla] = []
       }
     }
 
-    // Totales para el asunto y cuerpo del email
-    const totalPacientes = backup.tablas.pacientes?.length ?? 0
-    const totalTurnos = backup.tablas.turnos?.length ?? 0
-    const totalHistorial = backup.tablas.historial_clinico?.length ?? 0
-    const totalCuenta = backup.tablas.cuenta_corriente?.length ?? 0
+    // Función para escapar valores SQL
+    function escapeSql(val) {
+      if (val === null || val === undefined) return 'NULL'
+      if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE'
+      if (typeof val === 'number') return String(val)
+      if (typeof val === 'object') return `'${JSON.stringify(val).replace(/'/g, "''")}'`
+      return `'${String(val).replace(/'/g, "''")}'`
+    }
+
+    // Generar SQL
+    const ahora = new Date()
+    const fechaISO = ahora.toISOString()
+
+    let sql = `-- Backup Consultorio Dental\n`
+    sql += `-- Generado: ${fechaISO}\n`
+    sql += `-- Restaurar con: psql -d tu_base -f este_archivo.sql\n\n`
+    sql += `BEGIN;\n\n`
+
+    for (const tabla of tablas) {
+      const rows = datosTablas[tabla]
+      sql += `-- Tabla: ${tabla} (${rows.length} registros)\n`
+
+      if (rows.length === 0) {
+        sql += `-- (sin datos)\n\n`
+        continue
+      }
+
+      const columnas = Object.keys(rows[0])
+      sql += `TRUNCATE TABLE ${tabla} CASCADE;\n`
+
+      for (const row of rows) {
+        const valores = columnas.map(col => escapeSql(row[col])).join(', ')
+        sql += `INSERT INTO ${tabla} (${columnas.join(', ')}) VALUES (${valores});\n`
+      }
+      sql += `\n`
+    }
+
+    sql += `COMMIT;\n`
+
+    // Totales
+    const totalPacientes = datosTablas.pacientes?.length ?? 0
+    const totalTurnos = datosTablas.turnos?.length ?? 0
+    const totalHistorial = datosTablas.historial_clinico?.length ?? 0
+    const totalCuenta = datosTablas.cuenta_corriente?.length ?? 0
 
     // Fecha legible Argentina
-    const ahora = new Date()
     const fechaStr = ahora.toLocaleDateString('es-AR', {
       timeZone: 'America/Argentina/Buenos_Aires',
       day: '2-digit', month: '2-digit', year: 'numeric'
@@ -74,9 +106,8 @@ const tablas = [
       hour: '2-digit', minute: '2-digit'
     })
 
-    const jsonContent = JSON.stringify(backup, null, 2)
-    const nombreArchivo = `backup-consultorio-${ahora.toISOString().split('T')[0]}.json`
-    const tamanoKB = Math.round(Buffer.byteLength(jsonContent, 'utf-8') / 1024)
+    const nombreArchivo = `backup-consultorio-${ahora.toISOString().split('T')[0]}.sql`
+    const tamanoKB = Math.round(Buffer.byteLength(sql, 'utf-8') / 1024)
 
     const html = `
       <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px;">
@@ -97,8 +128,8 @@ const tablas = [
             </table>
           </div>
           <p style="font-size: 13px; color: #888; margin: 0 0 8px;">
-            El archivo adjunto <strong>${nombreArchivo}</strong> contiene todos los datos del sistema en formato JSON.
-            Guardalo en un lugar seguro.
+            El archivo adjunto <strong>${nombreArchivo}</strong> es un script SQL listo para restaurar.<br>
+            Para restaurar: <code>psql -d tu_base -f ${nombreArchivo}</code>
           </p>
           <p style="font-size: 12px; color: #bbb; margin: 0;">
             Este backup se genera automáticamente cada lunes. No respondas este email.
@@ -122,8 +153,8 @@ const tablas = [
       html,
       attachments: [{
         filename: nombreArchivo,
-        content: Buffer.from(jsonContent, 'utf-8'),
-        contentType: 'application/json'
+        content: Buffer.from(sql, 'utf-8'),
+        contentType: 'application/sql'
       }]
     })
 
@@ -136,8 +167,12 @@ const tablas = [
       registros: {
         pacientes: totalPacientes,
         turnos: totalTurnos,
+        notas_agenda: datosTablas.notas_agenda?.length ?? 0,
+        configuracion: datosTablas.configuracion?.length ?? 0,
         historial_clinico: totalHistorial,
-        cuenta_corriente: totalCuenta
+        cuenta_corriente: totalCuenta,
+        paciente_archivos: datosTablas.paciente_archivos?.length ?? 0,
+        plan_tratamiento: datosTablas.plan_tratamiento?.length ?? 0
       }
     })
 
