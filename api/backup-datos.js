@@ -22,16 +22,17 @@ export default async function handler(req, res) {
     }
 
     // Todas las tablas a exportar
-    const tablas = [
-      'pacientes',
-      'turnos',
-      'notas_agenda',
-      'configuracion',
-      'obras_sociales',
-      'historial_clinico',
-      'cuenta_corriente',
-      'paciente_archivos'
-    ]
+const tablas = [
+  'pacientes',
+  'turnos',
+  'notas_agenda',
+  'configuracion',
+  'obras_sociales',
+  'historial_clinico',
+  'cuenta_corriente',
+  'paciente_archivos',
+  'plan_tratamiento'
+]
 
     const backup = {
       generado: new Date().toISOString(),
