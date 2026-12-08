@@ -1,0 +1,147 @@
+import nodemailer from 'nodemailer'
+
+export default async function handler(req, res) {
+  console.log('Iniciando backup-datos...')
+
+  try {
+    const supabaseUrl = process.env.SUPABASE_URL
+    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    const destinatario = process.env.BACKUP_EMAIL || process.env.GMAIL_USER
+
+    if (!supabaseUrl || !supabaseKey) {
+      return res.status(500).json({ error: 'Faltan variables de entorno de Supabase' })
+    }
+    if (!destinatario) {
+      return res.status(500).json({ error: 'Falta BACKUP_EMAIL o GMAIL_USER' })
+    }
+
+    const headers = {
+      'apikey': supabaseKey,
+      'Authorization': `Bearer ${supabaseKey}`,
+      'Content-Type': 'application/json'
+    }
+
+    // Todas las tablas a exportar
+    const tablas = [
+      'pacientes',
+      'turnos',
+      'notas_agenda',
+      'configuracion',
+      'obras_sociales',
+      'historial_clinico',
+      'cuenta_corriente',
+      'paciente_archivos'
+    ]
+
+    const backup = {
+      generado: new Date().toISOString(),
+      version: '1.0',
+      tablas: {}
+    }
+
+    for (const tabla of tablas) {
+      try {
+        const r = await fetch(`${supabaseUrl}/rest/v1/${tabla}?select=*`, { headers })
+        if (r.ok) {
+          backup.tablas[tabla] = await r.json()
+          console.log(`${tabla}: ${backup.tablas[tabla].length} registros`)
+        } else {
+          const err = await r.text()
+          console.warn(`Tabla ${tabla} no disponible:`, err)
+          backup.tablas[tabla] = []
+        }
+      } catch (e) {
+        console.warn(`Error en tabla ${tabla}:`, e.message)
+        backup.tablas[tabla] = []
+      }
+    }
+
+    // Totales para el asunto y cuerpo del email
+    const totalPacientes = backup.tablas.pacientes?.length ?? 0
+    const totalTurnos = backup.tablas.turnos?.length ?? 0
+    const totalHistorial = backup.tablas.historial_clinico?.length ?? 0
+    const totalCuenta = backup.tablas.cuenta_corriente?.length ?? 0
+
+    // Fecha legible Argentina
+    const ahora = new Date()
+    const fechaStr = ahora.toLocaleDateString('es-AR', {
+      timeZone: 'America/Argentina/Buenos_Aires',
+      day: '2-digit', month: '2-digit', year: 'numeric'
+    })
+    const horaStr = ahora.toLocaleTimeString('es-AR', {
+      timeZone: 'America/Argentina/Buenos_Aires',
+      hour: '2-digit', minute: '2-digit'
+    })
+
+    const jsonContent = JSON.stringify(backup, null, 2)
+    const nombreArchivo = `backup-consultorio-${ahora.toISOString().split('T')[0]}.json`
+    const tamanoKB = Math.round(Buffer.byteLength(jsonContent, 'utf-8') / 1024)
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px;">
+        <div style="background: #378ADD; padding: 20px 24px; border-radius: 10px 10px 0 0;">
+          <h1 style="color: #fff; margin: 0; font-size: 20px;">Backup semanal del consultorio</h1>
+        </div>
+        <div style="background: #f8f8f6; padding: 24px; border-radius: 0 0 10px 10px; border: 1px solid #eee; border-top: none;">
+          <p style="font-size: 15px; color: #333; margin: 0 0 16px;">
+            Se adjunta el backup completo generado el <strong>${fechaStr} a las ${horaStr} hs</strong>.
+          </p>
+          <div style="background: #fff; border-radius: 8px; padding: 16px; border: 1px solid #eee; margin-bottom: 16px;">
+            <table style="width: 100%; font-size: 14px; color: #333; border-collapse: collapse;">
+              <tr><td style="padding: 6px 0; color: #888; border-bottom: 1px solid #f5f5f5;">Pacientes</td><td style="padding: 6px 0; font-weight: bold; text-align: right;">${totalPacientes}</td></tr>
+              <tr><td style="padding: 6px 0; color: #888; border-bottom: 1px solid #f5f5f5;">Turnos</td><td style="padding: 6px 0; font-weight: bold; text-align: right;">${totalTurnos}</td></tr>
+              <tr><td style="padding: 6px 0; color: #888; border-bottom: 1px solid #f5f5f5;">Registros historial</td><td style="padding: 6px 0; font-weight: bold; text-align: right;">${totalHistorial}</td></tr>
+              <tr><td style="padding: 6px 0; color: #888; border-bottom: 1px solid #f5f5f5;">Movimientos cuenta</td><td style="padding: 6px 0; font-weight: bold; text-align: right;">${totalCuenta}</td></tr>
+              <tr><td style="padding: 6px 0; color: #888;">Tamaño del archivo</td><td style="padding: 6px 0; font-weight: bold; text-align: right;">${tamanoKB} KB</td></tr>
+            </table>
+          </div>
+          <p style="font-size: 13px; color: #888; margin: 0 0 8px;">
+            El archivo adjunto <strong>${nombreArchivo}</strong> contiene todos los datos del sistema en formato JSON.
+            Guardalo en un lugar seguro.
+          </p>
+          <p style="font-size: 12px; color: #bbb; margin: 0;">
+            Este backup se genera automáticamente cada lunes. No respondas este email.
+          </p>
+        </div>
+      </div>
+    `
+
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: {
+        user: process.env.GMAIL_USER,
+        pass: process.env.GMAIL_PASS,
+      }
+    })
+
+    await transporter.sendMail({
+      from: `Consultorio Dental <${process.env.GMAIL_USER}>`,
+      to: destinatario,
+      subject: `Backup ${fechaStr} — ${totalPacientes} pacientes · ${totalTurnos} turnos`,
+      html,
+      attachments: [{
+        filename: nombreArchivo,
+        content: Buffer.from(jsonContent, 'utf-8'),
+        contentType: 'application/json'
+      }]
+    })
+
+    console.log('Backup enviado OK a:', destinatario)
+    return res.status(200).json({
+      ok: true,
+      destinatario,
+      archivo: nombreArchivo,
+      tamanoKB,
+      registros: {
+        pacientes: totalPacientes,
+        turnos: totalTurnos,
+        historial_clinico: totalHistorial,
+        cuenta_corriente: totalCuenta
+      }
+    })
+
+  } catch (err) {
+    console.error('ERROR GENERAL backup:', err.message, err.stack)
+    return res.status(500).json({ error: err.message })
+  }
+}
